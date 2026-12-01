@@ -7,7 +7,7 @@
 ### **মেট্রো টেলিকম ও কম্পিউটার** — আধুনিক পিওএস, ইনভেন্টরি ও বাকির খাতা সফটওয়্যার
 > **"এক হোস্টিং, এক মাথা, পথ ৩টা"** — Web, Windows PC এবং Android Mobile একই ক্লাউড ডাটাবেজে রিয়েল-টাইমে সংযুক্ত!
 
-[![Version](https://img.shields.io/badge/version-v1.0.5-blue.svg)](https://github.com/shahin0964/Metro-Telecom/releases)
+[![Version](https://img.shields.io/badge/version-v1.0.6-blue.svg)](https://github.com/shahin0964/Metro-Telecom/releases)
 [![Platform](https://img.shields.io/badge/platform-Web%20%7C%20Windows%20%7C%20Android-success.svg)](https://github.com/shahin0964/Metro-Telecom)
 [![Live Web](https://img.shields.io/badge/Live%20Web-GitHub%20Pages-brightgreen.svg)](https://shahin0964.github.io/Metro-Telecom/)
 [![License](https://img.shields.io/badge/license-Private-red.svg)](LICENSE)
@@ -63,13 +63,13 @@
 
 ## 📥 ডাউনলোড ও ইন্সটলেশন (Downloads)
 
-সর্বশেষ ভার্সন **[v1.0.5 Releases](https://github.com/shahin0964/Metro-Telecom/releases/latest)** থেকে ডাউনলোড করুন:
+সর্বশেষ ভার্সন **[v1.0.6 Releases](https://github.com/shahin0964/Metro-Telecom/releases/latest)** থেকে ডাউনলোড করুন:
 
 | প্ল্যাটফর্ম | ডাউনলোড ফাইল | বিবরণ |
 | :--- | :--- | :--- |
 | 🌐 **Live Web** | [https://shahin0964.github.io/Metro-Telecom/](https://shahin0964.github.io/Metro-Telecom/) | সরাসরি যেকোনো ব্রাউজারে রান করুন |
-| 💻 **Windows PC (Installer)** | `Metro-Telecom-Setup-1.0.5.exe` | কম্পিউটারে ইনস্টল করার জন্য (ডেস্কটপ আইকন তৈরি হবে) |
-| 💻 **Windows PC (Portable)** | `Metro-Telecom-Portable-1.0.5.exe` | কোনো ইনস্টলেশন ছাড়া পেনড্রাইভ বা পিসি থেকে সরাসরি রান |
+| 💻 **Windows PC (Installer)** | `Metro-Telecom-Setup-1.0.6.exe` | কম্পিউটারে ইনস্টল করার জন্য (ডেস্কটপ আইকন তৈরি হবে) |
+| 💻 **Windows PC (Portable)** | `Metro-Telecom-Portable-1.0.6.exe` | কোনো ইনস্টলেশন ছাড়া পেনড্রাইভ বা পিসি থেকে সরাসরি রান |
 | 📱 **Android Mobile** | `Metro-Telecom.apk` | যেকোনো অ্যান্ড্রয়েড ফোনে ইনস্টল করে ব্যবহার করুন |
 
 ---
@@ -78,7 +78,7 @@
 
 ```
 ├── Web App / Desktop UI    : HTML5, CSS3 Modern Dark Theme, Vanilla JavaScript (ES6+)
-├── Windows Desktop Engine  : Electron 30, Context Isolation, Native Win32 Print
+├── Windows Desktop Engine  : Electron 22 LTS (Windows 7 / 8 / 8.1 / 10 / 11 — 32 & 64-bit), Context Isolation, Native Win32 Print
 ├── Android Mobile App      : Flutter (Dart), Material 3, Bluetooth Thermal Printing
 ├── Multi-Platform CI/CD    : GitHub Actions Automated Build Pipeline
 └── Cloud Data Engine       : Cloud Sync Engine & LocalStorage Offline Cache

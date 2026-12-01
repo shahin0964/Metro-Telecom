@@ -5,7 +5,40 @@ const https = require('https');
 const { spawn } = require('child_process');
 
 // Disable hardware acceleration to eliminate Windows GPU compositor input hit-testing glitches
+// (also makes the app run on old PCs / Windows 7-8 machines with weak or missing GPU drivers)
 app.disableHardwareAcceleration();
+
+// Required on Windows so native notifications & taskbar grouping work (Win 8/10/11)
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.metro.telecom');
+}
+
+// Only one copy of the POS may run — two copies writing the same data caused lost entries
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      forceFocus(mainWindow);
+    }
+  });
+}
+
+// Windows sometimes leaves the renderer without keyboard focus (after dialogs, Alt+Tab,
+// minimize/restore, Bangla keyboard switching). Blur + focus re-attaches the keyboard.
+function forceFocus(win) {
+  if (!win || win.isDestroyed()) return;
+  try {
+    if (process.platform === 'win32' && win.isFocused()) {
+      win.blur();
+    }
+    win.focus();
+    win.webContents.focus();
+  } catch (e) {}
+}
 
 let mainWindow;
 let downloadedInstallerPath = '';
@@ -18,6 +51,7 @@ function createWindow() {
     minHeight: 650,
     title: 'Metro Telecom - POS & Inventory System',
     backgroundColor: '#090d16',
+    icon: path.join(__dirname, 'icon.png'),
     show: false,
     webPreferences: {
       nodeIntegration: false,
@@ -62,6 +96,17 @@ function createWindow() {
     if (mainWindow && mainWindow.webContents) {
       mainWindow.webContents.focus();
     }
+  });
+
+  ['restore', 'show', 'maximize', 'unmaximize'].forEach(evt => {
+    mainWindow.on(evt, () => setTimeout(() => {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents) mainWindow.webContents.focus();
+    }, 50));
+  });
+
+  // Renderer crashed / froze (old PCs, low RAM) → reload instead of showing a dead window
+  mainWindow.webContents.on('render-process-gone', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.reload();
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -157,8 +202,8 @@ ipcMain.handle('open-external-url', (event, url) => {
 // IPC: Refocus native window and web contents if focus desyncs
 ipcMain.handle('refocus-web-contents', (event) => {
   const win = BrowserWindow.fromWebContents(event.sender) || mainWindow;
-  if (win) {
-    win.focus();
+  if (win && !win.isDestroyed()) {
+    if (!win.isFocused()) win.focus();
     win.webContents.focus();
     return true;
   }
@@ -183,6 +228,8 @@ ipcMain.handle('print-page', async (event, options = {}) => {
         }
       },
       (success, failureReason) => {
+        // Native print dialog on Windows can leave text fields unable to receive keys
+        setTimeout(() => forceFocus(win), 100);
         if (!success) {
           console.warn('Native print cancelled or failed:', failureReason);
           resolve({ success: false, reason: failureReason });
@@ -212,6 +259,7 @@ ipcMain.handle('print-to-pdf', async (event, options = {}) => {
       filters: [{ name: 'PDF Documents (*.pdf)', extensions: ['pdf'] }]
     });
 
+    setTimeout(() => forceFocus(win), 100);
     if (!canceled && filePath) {
       await fs.promises.writeFile(filePath, pdfData);
       return { success: true, filePath };
@@ -246,6 +294,7 @@ ipcMain.handle('install-and-restart', async () => {
 });
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return;
   createWindow();
 
   app.on('activate', function () {

@@ -1,6 +1,6 @@
 {
   "name": "metro-telecom",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Metro Telecom - Professional POS & Stock Management Desktop Application",
   "main": "main.js",
   "author": "Shahin <shahin0964>",
@@ -12,7 +12,7 @@
     "build:win": "electron-builder --win"
   },
   "devDependencies": {
-    "electron": "^30.0.9",
+    "electron": "22.3.27",
     "electron-builder": "^24.13.3"
   },
   "build": {
@@ -20,30 +20,38 @@
     "productName": "Metro Telecom",
     "copyright": "Copyright © 2026 Metro Telecom",
     "directories": {
-      "output": "dist"
+      "output": "dist",
+      "buildResources": "build"
     },
     "files": [
       "**/*",
       "!dist/**",
+      "!build/**",
       "!.github/**",
       "!*.md",
-      "!metro_flutter_app/**"
+      "!metro_flutter_app/**",
+      "!docs/**",
+      "!www/**"
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
           "arch": [
-            "x64"
+            "x64",
+            "ia32"
           ]
         },
         {
           "target": "portable",
           "arch": [
-            "x64"
+            "x64",
+            "ia32"
           ]
         }
-      ]
+      ],
+      "requestedExecutionLevel": "asInvoker"
     },
     "nsis": {
       "oneClick": false,
@@ -51,7 +59,11 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Metro Telecom",
-      "artifactName": "Metro-Telecom-Setup-${version}.${ext}"
+      "artifactName": "Metro-Telecom-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
     },
     "portable": {
       "artifactName": "Metro-Telecom-Portable-${version}.${ext}"

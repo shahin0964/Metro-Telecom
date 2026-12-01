@@ -3969,3 +3969,22 @@ button {
   margin-bottom: 1rem;
   background: rgba(239, 68, 68, 0.08);
 }
+
+/* ================= v1.0.6: Non-blocking app dialog (replaces native alert/confirm) ================= */
+.modal-backdrop.app-dialog-backdrop {
+  z-index: 5000 !important;
+}
+.app-dialog-card {
+  max-width: 440px !important;
+}
+.app-dialog-msg {
+  white-space: pre-line;
+  line-height: 1.65;
+  font-size: 0.95rem;
+  color: var(--text-main);
+  word-break: break-word;
+}
+#modal-sale-return input[data-ret-idx] {
+  text-align: center;
+  font-weight: 700;
+}

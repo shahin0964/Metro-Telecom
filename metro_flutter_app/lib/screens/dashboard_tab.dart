@@ -84,7 +84,7 @@ class DashboardTab extends StatelessWidget {
                 KpiCard(
                   title: 'আজকের মোট বিক্রি',
                   value: '৳ ${provider.todaySales.toStringAsFixed(0)}',
-                  subtitle: '${provider.sales.where((s) => s.timestamp.startsWith(DateTime.now().toIso8601String().substring(0, 10))).length} টি ক্যাশ মেমো',
+                  subtitle: '${provider.sales.where((s) => !s.isCancelled && s.timestamp.startsWith(DateTime.now().toIso8601String().substring(0, 10))).length} টি ক্যাশ মেমো',
                   icon: Icons.point_of_sale_rounded,
                   accentColor: const Color(0xFFEAB308),
                 ),

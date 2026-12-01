@@ -8,6 +8,7 @@ class SaleItem {
   final double total;
   final String warranty;
   final String serial;
+  int returnedQty;
 
   SaleItem({
     required this.id,
@@ -19,6 +20,7 @@ class SaleItem {
     required this.total,
     this.warranty = '',
     this.serial = '',
+    this.returnedQty = 0,
   });
 
   factory SaleItem.fromJson(Map<String, dynamic> json) {
@@ -32,6 +34,7 @@ class SaleItem {
       total: (json['total'] as num?)?.toDouble() ?? 0.0,
       warranty: json['warranty']?.toString() ?? '',
       serial: json['serial']?.toString() ?? '',
+      returnedQty: (json['returnedQty'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -45,6 +48,7 @@ class SaleItem {
     'total': total,
     'warranty': warranty,
     'serial': serial,
+    'returnedQty': returnedQty,
   };
 }
 
@@ -61,6 +65,24 @@ class Sale {
   final String paymentMethod;
   final String timestamp;
   final int itemsCount;
+  // Cancellation & returns (shared with PC / Web version)
+  final String status;
+  final String cancelledAt;
+  final double returnedAmount;
+  final double returnedCost;
+  final double refundedCash;
+
+  bool get isCancelled => status == 'cancelled';
+  double get netRevenue => isCancelled ? 0.0 : (grandTotal - returnedAmount).clamp(0.0, double.infinity).toDouble();
+  double get netPaid => isCancelled ? 0.0 : (paidAmount - refundedCash).clamp(0.0, double.infinity).toDouble();
+  double get netCost {
+    if (isCancelled) return 0.0;
+    double c = 0.0;
+    for (final it in items) {
+      c += it.cost * it.qty;
+    }
+    return (c - returnedCost).clamp(0.0, double.infinity).toDouble();
+  }
 
   Sale({
     required this.id,
@@ -75,6 +97,11 @@ class Sale {
     this.paymentMethod = 'cash',
     required this.timestamp,
     required this.itemsCount,
+    this.status = 'completed',
+    this.cancelledAt = '',
+    this.returnedAmount = 0.0,
+    this.returnedCost = 0.0,
+    this.refundedCash = 0.0,
   });
 
   factory Sale.fromJson(Map<String, dynamic> json) {
@@ -94,6 +121,11 @@ class Sale {
       paymentMethod: json['paymentMethod']?.toString() ?? 'cash',
       timestamp: json['timestamp']?.toString() ?? DateTime.now().toIso8601String(),
       itemsCount: (json['itemsCount'] as num?)?.toInt() ?? parsedItems.length,
+      status: json['status']?.toString() ?? 'completed',
+      cancelledAt: json['cancelledAt']?.toString() ?? '',
+      returnedAmount: (json['returnedAmount'] as num?)?.toDouble() ?? 0.0,
+      returnedCost: (json['returnedCost'] as num?)?.toDouble() ?? 0.0,
+      refundedCash: (json['refundedCash'] as num?)?.toDouble() ?? 0.0,
     );
   }
 
@@ -110,5 +142,10 @@ class Sale {
     'paymentMethod': paymentMethod,
     'timestamp': timestamp,
     'itemsCount': itemsCount,
+    'status': status,
+    'cancelledAt': cancelledAt,
+    'returnedAmount': returnedAmount,
+    'returnedCost': returnedCost,
+    'refundedCash': refundedCash,
   };
 }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content">
   <title>Metro Telecom - POS & Stock System</title>
-  <link rel="stylesheet" href="style.css?v=1.0.5">
+  <link rel="stylesheet" href="style.css?v=1.0.6">
 </head>
 <body>
   <div class="app-layout">
@@ -82,7 +82,7 @@
 
       <div class="sidebar-footer-box">
         <div class="sidebar-version-row">
-          <span class="sidebar-ver-tag">Version 1.0.5</span>
+          <span class="sidebar-ver-tag">Version 1.0.6</span>
           <span class="sidebar-live-dot" title="ক্লাউড কানেক্টেড"></span>
         </div>
       </div>
@@ -394,7 +394,7 @@
                 <span>বিশেষ ছাড় (Discount):</span>
                 <div class="bill-input-box">
                   <span>৳</span>
-                  <input type="number" id="cart-discount-input" value="0" min="0">
+                  <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="cart-discount-input" value="0">
                 </div>
               </div>
               <div class="bill-row total-highlight">
@@ -426,7 +426,7 @@
                 <span>জমা গ্রহণ (Paid Amount):</span>
                 <div class="bill-input-box">
                   <span>৳</span>
-                  <input type="number" id="cart-paid-input" value="0" min="0">
+                  <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="cart-paid-input" value="0">
                 </div>
               </div>
 
@@ -565,7 +565,7 @@
           <div class="inv-filter-toolbar">
             <div class="search-box-large">
               <span class="search-ico">🔍</span>
-              <input type="text" id="sh-search-box" placeholder="ইনভয়েস নং, কাস্টমারের নাম, ফোন বা IMEI দিয়ে খুঁজুন...">
+              <input type="text" id="sh-search-box" data-digits placeholder="ইনভয়েস নং, কাস্টমারের নাম, ফোন বা IMEI দিয়ে খুঁজুন...">
             </div>
             <div class="inv-select-group">
               <select id="sh-filter-status">
@@ -922,7 +922,7 @@
                     GitHub Releases থেকে সরাসরি নতুন আপডেট ডাউনলোড ও পিসিতে নোটিফিকেশন
                   </p>
                 </div>
-                <span class="version-badge" id="current-app-version-badge">v1.0.5</span>
+                <span class="version-badge" id="current-app-version-badge">v1.0.6</span>
               </div>
 
               <div class="form-group" style="margin: 1rem 0;">
@@ -937,7 +937,7 @@
                 <div class="update-status-idle">
                   <span class="status-box-icon">💻</span>
                   <div>
-                    <p>বর্তমান ইনস্টলড ভার্সন: <strong>v1.0.5</strong></p>
+                    <p>বর্তমান ইনস্টলড ভার্সন: <strong>v1.0.6</strong></p>
                     <small style="color:var(--text-dim);" id="last-update-check-time">সর্বশেষ চেক: কখনো নয়</small>
                   </div>
                 </div>
@@ -1047,17 +1047,17 @@
 
           <div class="form-group">
             <label>ক্রয়মূল্য (কেনা দাম - ৳) *</label>
-            <input type="number" id="inp-p-cost" placeholder="0" min="0" required>
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-p-cost" placeholder="0" required>
           </div>
 
           <div class="form-group">
             <label>বিক্রয়মূল্য (MRP - ৳) *</label>
-            <input type="number" id="inp-p-price" placeholder="0" min="0" required>
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-p-price" placeholder="0" required>
           </div>
 
           <div class="form-group">
             <label>স্টকের পরিমাণ *</label>
-            <input type="number" id="inp-p-stock" placeholder="1" min="0" required>
+            <input type="text" inputmode="numeric" data-numeric="int" autocomplete="off" id="inp-p-stock" placeholder="1" required>
           </div>
 
           <div class="form-group">
@@ -1102,11 +1102,11 @@
         </div>
         <div class="form-group" style="margin-top: 1rem;">
           <label><b>IMEI 1 / Serial Number *</b> (প্রথম সিম / মূল সিরিয়াল):</label>
-          <input type="text" id="serial-input-field" placeholder="যেমন: 862940051928374" autofocus autocomplete="off">
+          <input type="text" id="serial-input-field" data-digits placeholder="যেমন: 862940051928374" autofocus autocomplete="off">
         </div>
         <div class="form-group" style="margin-top: 0.85rem;">
           <label><b>IMEI 2</b> (দ্বিতীয় সিম - ডুয়েল সিম ফোনের জন্য ঐচ্ছিক):</label>
-          <input type="text" id="serial-input-field-2" placeholder="যেমন: 862940051928375" autocomplete="off">
+          <input type="text" id="serial-input-field-2" data-digits placeholder="যেমন: 862940051928375" autocomplete="off">
           <small class="hint-text">ক্যাশ মেমো ও ওয়ারেন্টিতে উভয় IMEI নম্বর প্রিন্ট থাকবে।</small>
         </div>
       </div>
@@ -1131,7 +1131,7 @@
           </div>
           <div class="form-group" style="margin-top: 1rem;">
             <label>নতুন আগত মালের সংখ্যা (পরিমাণ) *</label>
-            <input type="number" id="inp-restock-qty" min="1" step="1" value="10" required autofocus>
+            <input type="text" inputmode="numeric" data-numeric="int" autocomplete="off" id="inp-restock-qty" value="10" required autofocus>
             <div class="quick-qty-chips" style="display:flex;gap:0.4rem;margin-top:0.5rem;flex-wrap:wrap;">
               <button type="button" class="btn-outline-action" onclick="setRestockQty(1)">+১</button>
               <button type="button" class="btn-outline-action" onclick="setRestockQty(5)">+৫</button>
@@ -1144,11 +1144,11 @@
           <div class="form-row" style="margin-top: 0.85rem;display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;">
             <div class="form-group">
               <label>নতুন ক্রয়মূল্য / কেনা দর (ঐচ্ছিক)</label>
-              <input type="number" id="inp-restock-cost" step="any" placeholder="অপরিবর্তিত থাকলে খালি রাখুন">
+              <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-restock-cost" placeholder="অপরিবর্তিত থাকলে খালি রাখুন">
             </div>
             <div class="form-group">
               <label>নতুন বিক্রয়মূল্য / MRP (ঐচ্ছিক)</label>
-              <input type="number" id="inp-restock-price" step="any" placeholder="অপরিবর্তিত থাকলে খালি রাখুন">
+              <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-restock-price" placeholder="অপরিবর্তিত থাকলে খালি রাখুন">
             </div>
           </div>
         </div>
@@ -1197,15 +1197,15 @@
           </div>
           <div class="form-group">
             <label>ক্রয়মূল্য / কেনা দাম (৳)</label>
-            <input type="number" id="inp-edit-p-cost" step="any">
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-edit-p-cost">
           </div>
           <div class="form-group">
             <label>বিক্রয়মূল্য / MRP (৳) *</label>
-            <input type="number" id="inp-edit-p-price" step="any" required>
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-edit-p-price" required>
           </div>
           <div class="form-group">
             <label>বর্তমান স্টক সংখ্যা *</label>
-            <input type="number" id="inp-edit-p-stock" required>
+            <input type="text" inputmode="numeric" data-numeric="int" autocomplete="off" id="inp-edit-p-stock" required>
           </div>
           <div class="form-group">
             <label>ওয়ারেন্টি মেয়াদ</label>
@@ -1315,7 +1315,7 @@
           </div>
           <div class="form-group full-width">
             <label>পূর্বের কোনো বাকি থাকলে (৳)</label>
-            <input type="number" id="inp-c-due" value="0" min="0">
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-c-due" value="0">
           </div>
         </div>
         <div class="modal-footer">
@@ -1340,7 +1340,7 @@
           </div>
           <div class="form-group" style="margin-top: 1rem;">
             <label>জমা গ্রহণের পরিমাণ (টাকা) *</label>
-            <input type="number" id="inp-due-amount-collect" placeholder="0" min="1" required>
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-due-amount-collect" placeholder="0" required>
           </div>
           <div class="form-group">
             <label>পেমেন্ট মাধ্যম</label>
@@ -1375,7 +1375,7 @@
           </div>
           <div class="form-group full-width">
             <label>টাকার পরিমাণ (৳) *</label>
-            <input type="number" id="inp-e-amount" placeholder="0" min="1" required>
+            <input type="text" inputmode="decimal" data-numeric="decimal" autocomplete="off" id="inp-e-amount" placeholder="0" required>
           </div>
           <div class="form-group full-width">
             <label>মন্তব্য বা নোট</label>
@@ -1558,6 +1558,6 @@
   <div id="toast-container" class="toast-container"></div>
 
   <!-- Dynamic Async Cloud Engine -->
-  <script src="app.js?v=1.0.5"></script>
+  <script src="app.js?v=1.0.6"></script>
 </body>
 </html>

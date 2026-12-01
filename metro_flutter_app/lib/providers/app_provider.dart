@@ -60,26 +60,24 @@ class AppProvider with ChangeNotifier {
   double get todaySales {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     return _sales
-        .where((s) => s.timestamp.startsWith(today))
-        .fold(0.0, (sum, s) => sum + s.grandTotal);
+        .where((s) => !s.isCancelled && s.timestamp.startsWith(today))
+        .fold(0.0, (sum, s) => sum + s.netRevenue);
   }
 
   double get todayCash {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     return _sales
-        .where((s) => s.timestamp.startsWith(today))
-        .fold(0.0, (sum, s) => sum + s.paidAmount);
+        .where((s) => !s.isCancelled && s.timestamp.startsWith(today))
+        .fold(0.0, (sum, s) => sum + s.netPaid);
   }
 
   double get todayProfit {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
-    final todaySalesList = _sales.where((s) => s.timestamp.startsWith(today)).toList();
-    double turnover = todaySalesList.fold(0.0, (sum, s) => sum + s.grandTotal);
+    final todaySalesList = _sales.where((s) => !s.isCancelled && s.timestamp.startsWith(today)).toList();
+    double turnover = todaySalesList.fold(0.0, (sum, s) => sum + s.netRevenue);
     double cost = 0.0;
     for (var s in todaySalesList) {
-      for (var it in s.items) {
-        cost += (it.cost * it.qty);
-      }
+      cost += s.netCost;
     }
     double todayExpenses = _expenses
         .where((e) => e.date.startsWith(today))

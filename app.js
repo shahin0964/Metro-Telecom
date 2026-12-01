@@ -146,6 +146,62 @@ function formatTk(val) {
   return '৳ ' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// ---------- Bangla digit normalization (Avro / Bijoy / Windows Bangla keyboard) ----------
+function normalizeDigits(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/[০-৯]/g, d => String(d.charCodeAt(0) - 0x09E6))   // ০-৯
+    .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))   // ٠-٩
+    .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0));  // ۰-۹
+}
+
+// ---------- Local (device timezone) date helpers — avoids UTC day-shift in Bangladesh (UTC+6) ----------
+function localDateStr(d) {
+  const x = d ? (d instanceof Date ? d : new Date(d)) : new Date();
+  if (isNaN(x.getTime())) return '';
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+}
+function saleDateKey(s) {
+  return s && s.timestamp ? localDateStr(s.timestamp) : '';
+}
+
+// ---------- Single source of truth for a memo's money after cancel / returns ----------
+function getSalePaid(s) {
+  if (s.paid !== undefined && s.paid !== null) return Number(s.paid) || 0;
+  if (s.paidAmount !== undefined && s.paidAmount !== null) return Number(s.paidAmount) || 0;
+  return Number(s.grandTotal) || 0;
+}
+function getSaleDue(s) {
+  if (s.due !== undefined && s.due !== null) return Number(s.due) || 0;
+  if (s.dueAmount !== undefined && s.dueAmount !== null) return Number(s.dueAmount) || 0;
+  return 0;
+}
+function getSaleCustomerName(s, fallback) {
+  if (s && s.customer && typeof s.customer === 'object') return s.customer.name || fallback;
+  if (s && typeof s.customer === 'string' && s.customer) return s.customer;
+  return fallback;
+}
+function getItemCost(it) {
+  return (it.cost !== undefined && it.cost !== null && it.cost !== '') ? (Number(it.cost) || 0) : 0;
+}
+function getSaleFinancials(s) {
+  if (!s || s.status === 'cancelled') {
+    return { revenue: 0, cogs: 0, paid: 0, returned: 0, active: false };
+  }
+  let grossCogs = 0;
+  (s.items || []).forEach(it => { grossCogs += getItemCost(it) * (Number(it.qty) || 1); });
+  const returned = Number(s.returnedAmount) || 0;
+  const returnedCost = Number(s.returnedCost) || 0;
+  const refunded = Number(s.refundedCash) || 0;
+  return {
+    revenue: Math.max(0, (Number(s.grandTotal) || 0) - returned),
+    cogs: Math.max(0, grossCogs - returnedCost),
+    paid: Math.max(0, getSalePaid(s) - refunded),
+    returned: returned,
+    active: true
+  };
+}
+
 function numberToWordsBangla(num) {
   num = Math.floor(num || 0);
   if (num === 0) return 'শূন্য টাকা মাত্র';
@@ -610,7 +666,7 @@ function renderCategoryComponents() {
 
 // ================= REFRESH STATS =================
 function refreshGlobalStats() {
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = localDateStr();
   let todaySale = 0;
   let todayCash = 0;
   let todayCost = 0;
@@ -618,16 +674,12 @@ function refreshGlobalStats() {
 
   state.sales.forEach(s => {
     if (s.status === 'cancelled') return;
-    if (s.timestamp && s.timestamp.startsWith(todayStr)) {
-      todaySale += (s.grandTotal || 0);
-      todayCash += (s.paid || 0);
+    if (saleDateKey(s) === todayStr) {
+      const f = getSaleFinancials(s);
+      todaySale += f.revenue;
+      todayCash += f.paid;
+      todayCost += f.cogs;
       todayInvoices++;
-      if (s.items) {
-        s.items.forEach(it => {
-          const itemCost = (it.cost !== undefined && it.cost !== null && it.cost !== '') ? Number(it.cost) : 0;
-          todayCost += (itemCost * (it.qty || 1));
-        });
-      }
     }
   });
 
@@ -693,14 +745,14 @@ function renderDashboard() {
   for (let i = 6; i >= 0; i--) {
     const d = new Date(now);
     d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
+    const dateStr = localDateStr(d);
     const dayName = days[d.getDay()];
     const shortDate = `${months[d.getMonth()]} ${d.getDate()}`;
 
     let daySales = 0;
     state.sales.forEach(s => {
-      if (s.status !== 'cancelled' && s.timestamp && s.timestamp.startsWith(dateStr)) {
-        daySales += (s.grandTotal || 0);
+      if (s.status !== 'cancelled' && saleDateKey(s) === dateStr) {
+        daySales += getSaleFinancials(s).revenue;
       }
     });
 
@@ -914,9 +966,9 @@ function setupPos() {
   dom.cartPaidInput.addEventListener('input', recalculateCart);
 
   // Clear Cart
-  dom.btnResetCart.addEventListener('click', () => {
+  dom.btnResetCart.addEventListener('click', async () => {
     if (state.cart.length === 0) return;
-    if (confirm('আপনি কি বর্তমান কার্ট খালি করতে চান?')) {
+    if (await uiConfirm('আপনি কি বর্তমান কার্ট খালি করতে চান?')) {
       state.cart = [];
       recalculateCart();
       renderCart();
@@ -1887,10 +1939,10 @@ window.openEditProductModal = function(id) {
   setTimeout(() => { if (nameEl) { nameEl.focus(); nameEl.select(); } }, 150);
 };
 
-window.deleteInvProduct = function(id) {
+window.deleteInvProduct = async function(id) {
   const prod = state.products.find(p => p.id === id);
   if (!prod) return;
-  if (confirm(`আপনি কি নিশ্চিতভাবে "${prod.name}" মুছে ফেলতে চান?`)) {
+  if (await uiConfirm(`আপনি কি নিশ্চিতভাবে "${prod.name}" মুছে ফেলতে চান?`)) {
     state.products = state.products.filter(p => p.id !== id);
     persist('products');
     renderInventoryMaster();
@@ -2050,7 +2102,7 @@ function setupCustomers() {
     if (!cust) return;
 
     const amount = Number(dom.inpDueAmountCollect.value) || 0;
-    if (amount <= 0) return;
+    if (amount <= 0) { uiAlert('অনুগ্রহ করে সঠিক টাকার পরিমাণ লিখুন!'); return; }
 
     cust.due = Math.max(0, (cust.due || 0) - amount);
 
@@ -2062,7 +2114,7 @@ function setupCustomers() {
       customerName: cust.name,
       amount: amount,
       method: dom.inpDueMethod ? dom.inpDueMethod.value : 'cash',
-      date: new Date().toISOString().split('T')[0],
+      date: localDateStr(),
       timestamp: new Date().toISOString()
     });
 
@@ -2132,10 +2184,10 @@ window.openDueCollectModal = function(id) {
   dom.modalCollectDue.classList.add('show');
 };
 
-window.deleteCustomer = function(id) {
+window.deleteCustomer = async function(id) {
   const c = state.customers.find(item => item.id === id);
   if (!c) return;
-  if (confirm(`আপনি কি "${c.name}" কাস্টমার প্রোফাইলটি মুছে ফেলতে চান?`)) {
+  if (await uiConfirm(`আপনি কি "${c.name}" কাস্টমার প্রোফাইলটি মুছে ফেলতে চান?`)) {
     state.customers = state.customers.filter(item => item.id !== id);
     persist('customers');
     renderCustomerMaster();
@@ -2154,6 +2206,7 @@ function setupExpenses() {
     e.preventDefault();
     const title = document.getElementById('inp-e-title').value.trim();
     const amount = Number(document.getElementById('inp-e-amount').value) || 0;
+    if (amount <= 0) { uiAlert('অনুগ্রহ করে সঠিক খরচের পরিমাণ লিখুন!'); return; }
     const note = document.getElementById('inp-e-note').value.trim();
 
     const newExp = {
@@ -2161,7 +2214,7 @@ function setupExpenses() {
       title,
       amount,
       note,
-      date: new Date().toISOString().split('T')[0]
+      date: localDateStr()
     };
 
     state.expenses.unshift(newExp);
@@ -2197,8 +2250,8 @@ function renderExpenseMaster() {
   });
 }
 
-window.deleteExpenseEntry = function(id) {
-  if (confirm('আপনি কি এই খরচের হিসাবটি মুছে ফেলতে চান?')) {
+window.deleteExpenseEntry = async function(id) {
+  if (await uiConfirm('আপনি কি এই খরচের হিসাবটি মুছে ফেলতে চান?')) {
     state.expenses = state.expenses.filter(e => e.id !== id);
     persist('expenses');
     renderExpenseMaster();
@@ -2232,7 +2285,7 @@ function setupReports() {
           if (dom.inpReportDate) {
             dom.inpReportDate.style.display = 'block';
             if (!dom.inpReportDate.value) {
-              dom.inpReportDate.value = new Date().toISOString().split('T')[0];
+              dom.inpReportDate.value = localDateStr();
             }
           }
         }
@@ -2257,7 +2310,7 @@ function setupReports() {
 function renderReportsMaster() {
   const selectedYear = dom.selReportYear ? dom.selReportYear.value : '2026';
   const selectedMonth = dom.selReportMonth ? dom.selReportMonth.value : '10';
-  const selectedDate = dom.inpReportDate && dom.inpReportDate.value ? dom.inpReportDate.value : new Date().toISOString().split('T')[0];
+  const selectedDate = dom.inpReportDate && dom.inpReportDate.value ? dom.inpReportDate.value : localDateStr();
 
   const monthNamesBn = ['জানুয়ারি', 'ফেব্রুয়ারি', 'মার্চ', 'এপ্রিল', 'মে', 'জুন', 'জুলাই', 'আগস্ট', 'সেপ্টেম্বর', 'অক্টোবর', 'নভেম্বর', 'ডিসেম্বর'];
   const monthNamesEn = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -2294,14 +2347,10 @@ function renderYearlyReport(year, monthNamesBn, monthNamesEn) {
 
     state.sales.forEach(s => {
       if (s.status === 'cancelled') return;
-      if (s.timestamp && s.timestamp.startsWith(monthKey)) {
-        mSales += (s.grandTotal || 0);
-        if (s.items && Array.isArray(s.items)) {
-          s.items.forEach(it => {
-            const cost = (it.cost !== undefined && it.cost !== null && it.cost !== '') ? Number(it.cost) : 0;
-            mCogs += (cost * (it.qty || 1));
-          });
-        }
+      if (saleDateKey(s).startsWith(monthKey)) {
+        const f = getSaleFinancials(s);
+        mSales += f.revenue;
+        mCogs += f.cogs;
       }
     });
 
@@ -2511,16 +2560,14 @@ function renderMonthlyReport(year, monthIdx, monthNamesBn, monthNamesEn) {
   if (dom.reportChartSub) dom.reportChartSub.textContent = `চলতি মাসের প্রতিদিনের বেচাকেনা ও খরচের গ্রাফ`;
   if (dom.reportTableTitle) dom.reportTableTitle.textContent = `📑 ${mName} মাসের তারিখভিত্তিক লেনদেন বিবরণী`;
 
-  const mSales = state.sales.filter(s => s.status !== 'cancelled' && s.timestamp && s.timestamp.startsWith(monthKey));
+  const mSales = state.sales.filter(s => s.status !== 'cancelled' && saleDateKey(s).startsWith(monthKey));
   const mExpenses = state.expenses.filter(e => e.date && e.date.startsWith(monthKey));
 
   let totSales = 0, totCogs = 0, totExp = 0;
   mSales.forEach(s => {
-    totSales += (s.grandTotal || 0);
-    if (s.items) s.items.forEach(it => {
-      const cost = (it.cost !== undefined && it.cost !== null && it.cost !== '') ? Number(it.cost) : 0;
-      totCogs += (cost * (it.qty || 1));
-    });
+    const f = getSaleFinancials(s);
+    totSales += f.revenue;
+    totCogs += f.cogs;
   });
   mExpenses.forEach(e => { totExp += (e.amount || 0); });
 
@@ -2552,7 +2599,7 @@ function renderMonthlyReport(year, monthIdx, monthNamesBn, monthNamesEn) {
   if (dom.reportTableTbody) {
     dom.reportTableTbody.innerHTML = '';
     const combined = [];
-    mSales.forEach(s => combined.push({ id: s.id, title: s.customer || 'খুচরা ক্রেতা', type: 'বিক্রয়', amount: s.grandTotal, method: s.paymentMethod, time: s.timestamp }));
+    mSales.forEach(s => combined.push({ id: s.invoiceNo || s.id, title: getSaleCustomerName(s, 'খুচরা ক্রেতা') + ((Number(s.returnedAmount) || 0) > 0 ? ' (রিটার্ন বাদে)' : ''), type: 'বিক্রয়', amount: getSaleFinancials(s).revenue, method: s.paymentMethod, time: s.timestamp }));
     mExpenses.forEach(e => combined.push({ id: e.id, title: e.title, type: 'দোকান খরচ', amount: e.amount, method: 'ক্যাশ', time: e.date }));
 
     combined.sort((a, b) => (b.time || '').localeCompare(a.time || ''));
@@ -2564,8 +2611,8 @@ function renderMonthlyReport(year, monthIdx, monthNamesBn, monthNamesEn) {
         const tr = document.createElement('tr');
         const isSale = item.type === 'বিক্রয়';
         tr.innerHTML = `
-          <td><strong>${item.id}</strong></td>
-          <td>${item.title}</td>
+          <td><strong>${escapeHtml(item.id)}</strong></td>
+          <td>${escapeHtml(item.title)}</td>
           <td class="text-center"><span class="memo-paid-chip" style="font-size:0.75rem;">${item.method === 'bkash' ? 'বিকাশ' : (item.method === 'due' ? 'বাকি' : 'নগদ')}</span></td>
           <td class="text-right" style="font-weight:700;color:${isSale ? '#38bdf8' : '#fb7185'};">${formatTk(item.amount)}</td>
           <td class="text-center"><span class="status-pill ${isSale ? 'status-paid' : 'status-due'}">${item.type}</span></td>
@@ -2596,16 +2643,14 @@ function renderDailyReport(dateStr) {
   if (dom.reportChartSub) dom.reportChartSub.textContent = `সারাদিনের সকল মেমো এবং খরচের সমন্বিত হিসাব`;
   if (dom.reportTableTitle) dom.reportTableTitle.textContent = `📑 ${dateStr} তারিখের সম্পূর্ণ খতিয়ান`;
 
-  const dSales = state.sales.filter(s => s.status !== 'cancelled' && s.timestamp && s.timestamp.startsWith(dateStr));
+  const dSales = state.sales.filter(s => s.status !== 'cancelled' && saleDateKey(s) === dateStr);
   const dExpenses = state.expenses.filter(e => e.date && e.date.startsWith(dateStr));
 
   let totSales = 0, totCogs = 0, totExp = 0;
   dSales.forEach(s => {
-    totSales += (s.grandTotal || 0);
-    if (s.items) s.items.forEach(it => {
-      const cost = (it.cost !== undefined && it.cost !== null && it.cost !== '') ? Number(it.cost) : 0;
-      totCogs += (cost * (it.qty || 1));
-    });
+    const f = getSaleFinancials(s);
+    totSales += f.revenue;
+    totCogs += f.cogs;
   });
   dExpenses.forEach(e => { totExp += (e.amount || 0); });
 
@@ -2636,7 +2681,7 @@ function renderDailyReport(dateStr) {
   if (dom.reportTableTbody) {
     dom.reportTableTbody.innerHTML = '';
     const list = [];
-    dSales.forEach(s => list.push({ id: s.id, desc: s.customer || 'খুচরা সেল', method: s.paymentMethod, amt: s.grandTotal, type: 'বিক্রয়' }));
+    dSales.forEach(s => list.push({ id: s.invoiceNo || s.id, desc: getSaleCustomerName(s, 'খুচরা সেল') + ((Number(s.returnedAmount) || 0) > 0 ? ' (রিটার্ন বাদে)' : ''), method: s.paymentMethod, amt: getSaleFinancials(s).revenue, type: 'বিক্রয়' }));
     dExpenses.forEach(e => list.push({ id: e.id, desc: e.title, method: 'ক্যাশ', amt: e.amount, type: 'খরচ' }));
 
     if (list.length === 0) {
@@ -2646,8 +2691,8 @@ function renderDailyReport(dateStr) {
         const tr = document.createElement('tr');
         const isSale = item.type === 'বিক্রয়';
         tr.innerHTML = `
-          <td><strong>${item.id}</strong></td>
-          <td>${item.desc}</td>
+          <td><strong>${escapeHtml(item.id)}</strong></td>
+          <td>${escapeHtml(item.desc)}</td>
           <td class="text-center">${item.method === 'bkash' ? 'বিকাশ' : (item.method === 'due' ? 'বাকি' : 'ক্যাশ')}</td>
           <td class="text-right" style="font-weight:700;color:${isSale ? '#38bdf8' : '#fb7185'};">${formatTk(item.amt)}</td>
           <td class="text-center"><span class="status-pill ${isSale ? 'status-paid' : 'status-due'}">${item.type}</span></td>
@@ -2707,7 +2752,7 @@ function exportFinancialReportCsv() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `Metro_Telecom_Financial_Report_${selectedYear}_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.download = `Metro_Telecom_Financial_Report_${selectedYear}_${localDateStr()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -2736,7 +2781,7 @@ function renderSalesHistory() {
   const statusFilter = dom.shFilterStatus ? dom.shFilterStatus.value : 'all';
   const periodFilter = dom.shFilterPeriod ? dom.shFilterPeriod.value : 'all';
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = localDateStr();
   const curMonthStr = todayStr.substring(0, 7);
 
   // Filter sales
@@ -2746,8 +2791,8 @@ function renderSalesHistory() {
     if (statusFilter === 'cancelled' && s.status !== 'cancelled') return false;
 
     // Period filter
-    if (periodFilter === 'today' && (!s.timestamp || !s.timestamp.startsWith(todayStr))) return false;
-    if (periodFilter === 'this_month' && (!s.timestamp || !s.timestamp.startsWith(curMonthStr))) return false;
+    if (periodFilter === 'today' && saleDateKey(s) !== todayStr) return false;
+    if (periodFilter === 'this_month' && !saleDateKey(s).startsWith(curMonthStr)) return false;
 
     // Search query
     if (q) {
@@ -2778,9 +2823,9 @@ function renderSalesHistory() {
       totalCancelledCount++;
     } else {
       totalActiveCount++;
-      totalActiveAmount += (s.grandTotal || 0);
-      const paidVal = s.paidAmount !== undefined ? s.paidAmount : (s.paid !== undefined ? s.paid : (s.grandTotal || 0));
-      totalActivePaid += paidVal;
+      const f = getSaleFinancials(s);
+      totalActiveAmount += f.revenue;
+      totalActivePaid += f.paid;
     }
   });
 
@@ -2802,9 +2847,12 @@ function renderSalesHistory() {
     const custPhone = custObj.phone || '—';
     const dateText = s.formattedDate || (s.timestamp ? s.timestamp.slice(0, 10) : 'আজ');
     const methodText = s.paymentMethod === 'bkash' ? 'বিকাশ' : (s.paymentMethod === 'due' ? 'বাকি' : 'নগদ');
-    const paidVal = s.paidAmount !== undefined ? s.paidAmount : (s.paid !== undefined ? s.paid : (s.grandTotal || 0));
-    const dueVal = s.dueAmount !== undefined ? s.dueAmount : (s.due !== undefined ? s.due : 0);
     const isCancelled = s.status === 'cancelled';
+    const fin = getSaleFinancials(s);
+    const paidVal = isCancelled ? getSalePaid(s) : fin.paid;
+    const dueVal = Math.max(0, getSaleDue(s) - (Number(s.dueAdjusted) || 0));
+    const returnedAmt = Number(s.returnedAmount) || 0;
+    const hasReturnable = !isCancelled && (s.items || []).some(it => (Number(it.qty) || 0) - (Number(it.returnedQty) || 0) > 0);
 
     // Format items list summary with IMEIs
     let itemsHtml = (s.items || []).map(it => {
@@ -2812,7 +2860,9 @@ function renderSalesHistory() {
       if (it.serial) {
         imeiSpan = `<br><small style="color:#38bdf8;font-size:0.75rem;">🏷️ ${escapeHtml(it.serial)}</small>`;
       }
-      return `<div style="margin-bottom:0.25rem;">• <strong>${escapeHtml(it.name)}</strong> x${it.qty} ${escapeHtml(it.unit || 'Pcs')}${imeiSpan}</div>`;
+      const rq = Number(it.returnedQty) || 0;
+      const retSpan = rq > 0 ? ` <small style="color:#fb923c;font-weight:600;">(↩️ ${rq} রিটার্ন)</small>` : '';
+      return `<div style="margin-bottom:0.25rem;">• <strong>${escapeHtml(it.name)}</strong> x${it.qty} ${escapeHtml(it.unit || 'Pcs')}${retSpan}${imeiSpan}</div>`;
     }).join('');
 
     tr.innerHTML = `
@@ -2828,7 +2878,8 @@ function renderSalesHistory() {
         ${itemsHtml || '<span style="color:var(--text-dim);">—</span>'}
       </td>
       <td class="text-right">
-        <strong style="${isCancelled ? 'text-decoration:line-through;color:var(--text-dim);' : ''}">${formatTk(s.grandTotal)}</strong>
+        <strong style="${isCancelled || returnedAmt > 0 ? 'text-decoration:line-through;color:var(--text-dim);' : ''}">${formatTk(s.grandTotal)}</strong>
+        ${!isCancelled && returnedAmt > 0 ? `<br><strong style="color:#e2e8f0;">${formatTk(fin.revenue)}</strong><br><small style="color:#fb923c;font-weight:600;">রিটার্ন: - ${formatTk(returnedAmt)}</small>` : ''}
       </td>
       <td class="text-right">
         <span style="color:#34d399;font-weight:700;">${formatTk(paidVal)}</span>
@@ -2840,12 +2891,17 @@ function renderSalesHistory() {
       <td class="text-center">
         ${isCancelled 
           ? `<span class="status-chip danger">❌ বাতিলকৃত</span>` 
-          : `<span class="status-chip success">✅ সম্পন্ন</span>`}
+          : (returnedAmt > 0
+            ? `<span class="status-chip" style="background:rgba(251,146,60,0.15);color:#fb923c;">🔄 আংশিক রিটার্ন</span>`
+            : `<span class="status-chip success">✅ সম্পন্ন</span>`)}
       </td>
       <td class="text-center" style="white-space:nowrap;">
         <button class="btn-table-action" onclick="viewInvoice('${escapeHtml(s.id)}')">📄 মেমো</button>
+        ${hasReturnable 
+          ? `<button class="btn-table-action" onclick="openReturnModal('${escapeHtml(s.id)}')" title="নির্দিষ্ট পণ্য রিটার্ন নিন — লাভ, স্টক ও ক্যাশ স্বয়ংক্রিয়ভাবে সমন্বয় হবে">🔄 রিটার্ন</button>` 
+          : ''}
         ${!isCancelled 
-          ? `<button class="btn-table-action danger" onclick="cancelSaleOrder('${escapeHtml(s.id)}')" title="অর্ডার বাতিল করে পণ্য স্টকে ফেরত নিন">↩️ বাতিল ও ফেরত</button>` 
+          ? `<button class="btn-table-action danger" onclick="cancelSaleOrder('${escapeHtml(s.id)}')" title="পুরো মেমো বাতিল করে সব পণ্য স্টকে ফেরত নিন">↩️ বাতিল ও ফেরত</button>` 
           : `<span style="color:var(--text-dim);font-size:0.75rem;display:block;margin-top:0.2rem;">স্টক ফেরত সম্পন্ন</span>`}
       </td>
     `;
@@ -2853,59 +2909,230 @@ function renderSalesHistory() {
   });
 }
 
-window.cancelSaleOrder = function(saleId) {
+window.cancelSaleOrder = async function(saleId) {
   const sale = state.sales.find(s => s.id === saleId);
   if (!sale) return;
 
   if (sale.status === 'cancelled') {
-    alert('এই মেমোটি ইতিমধ্যে বাতিল করা হয়েছে!');
+    await uiAlert('এই মেমোটি ইতিমধ্যে বাতিল করা হয়েছে!');
     return;
   }
 
   const invoiceNo = sale.invoiceNo || sale.id;
-  const proceed = confirm(`⚠️ আপনি কি নিশ্চিত যে [${invoiceNo}] মেমোটি বাতিল করতে চান?\n\n• এই মেমোর অন্তর্ভুক্ত সকল বিক্রিত পণ্য স্বয়ংক্রিয়ভাবে বর্তমান স্টকে ফেরত যোগ হবে।\n• কাস্টমারের বাকি বিল থাকলে তা বাকির খাতা থেকে সমন্বয় হবে।\n• বিক্রয় খতিয়ান থেকে এই মেমোর হিসাব বাদ পড়বে।\n\nআপনি কি এগিয়ে যেতে চান?`);
+  const proceed = await uiConfirm(`⚠️ আপনি কি নিশ্চিত যে [${invoiceNo}] মেমোটি বাতিল করতে চান?\n\n• এই মেমোর অন্তর্ভুক্ত সকল বিক্রিত পণ্য স্বয়ংক্রিয়ভাবে বর্তমান স্টকে ফেরত যোগ হবে।\n• কাস্টমারের বাকি বিল থাকলে তা বাকির খাতা থেকে সমন্বয় হবে।\n• বিক্রয়, ক্যাশ ও লাভের হিসাব থেকে এই মেমো বাদ পড়বে।\n\nআপনি কি এগিয়ে যেতে চান?`, { title: 'মেমো বাতিল', okText: '✅ হ্যাঁ, বাতিল করুন', danger: true });
   if (!proceed) return;
 
-  // 1. Restore Stock for all items
+  // 1. Restore stock — only the quantity that hasn't already been returned
   let restoredItemsCount = 0;
   if (Array.isArray(sale.items)) {
     sale.items.forEach(it => {
+      const remainingQty = Math.max(0, (Number(it.qty) || 1) - (Number(it.returnedQty) || 0));
       const prod = state.products.find(p => p.id === it.id);
-      if (prod) {
-        prod.stock += (Number(it.qty) || 1);
-        restoredItemsCount += (Number(it.qty) || 1);
+      if (prod && remainingQty > 0) {
+        prod.stock = (Number(prod.stock) || 0) + remainingQty;
+        restoredItemsCount += remainingQty;
       }
     });
   }
 
-  // 2. Adjust Customer Due if sale had remaining due
-  const dueAmount = sale.dueAmount !== undefined ? sale.dueAmount : (sale.due !== undefined ? sale.due : 0);
-  if (dueAmount > 0 && sale.customer && sale.customer.id) {
+  // 2. Adjust customer due — only what is still outstanding on this memo
+  const remainingDue = Math.max(0, getSaleDue(sale) - (Number(sale.dueAdjusted) || 0));
+  if (remainingDue > 0 && sale.customer && sale.customer.id) {
     const cust = state.customers.find(c => c.id === sale.customer.id);
     if (cust) {
-      cust.due = Math.max(0, (cust.due || 0) - dueAmount);
+      cust.due = Math.max(0, (Number(cust.due) || 0) - remainingDue);
     }
   }
 
-  // 3. Mark sale as cancelled
+  // 3. Mark sale as cancelled (all reports/KPIs skip cancelled memos)
   sale.status = 'cancelled';
   sale.cancelledAt = new Date().toISOString();
 
-  // 4. Persist data
   persist('sales');
   persist('products');
   persist('customers');
+  rerenderAfterSaleChange();
 
-  // 5. Re-render UI
+  uiAlert(`✅ মেমো [${invoiceNo}] সফলভাবে বাতিল করা হয়েছে!\n\nমোট ${restoredItemsCount} টি পণ্য স্টকে ফেরত যুক্ত হয়েছে এবং লাভ/বিক্রয়ের হিসাব থেকে বাদ দেওয়া হয়েছে।`, { title: 'সম্পন্ন' });
+};
+
+function rerenderAfterSaleChange() {
   renderSalesHistory();
   renderInventoryMaster();
   renderPosCatalog();
   renderCustomerMaster();
   renderDashboard();
   refreshGlobalStats();
+  const rep = document.getElementById('view-reports');
+  if (rep && rep.classList.contains('active') && typeof renderReportsMaster === 'function') {
+    renderReportsMaster();
+  }
+}
 
-  alert(`✅ মেমো [${invoiceNo}] সফলভাবে বাতিল করা হয়েছে!\n\nমোট ${restoredItemsCount} টি পণ্য স্টকে ফেরত যুক্ত হয়েছে।`);
+// ================= PRODUCT RETURN (আংশিক / নির্দিষ্ট পণ্য রিটার্ন) =================
+let activeReturnSaleId = null;
+
+function ensureReturnModal() {
+  if (document.getElementById('modal-sale-return')) return;
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-backdrop';
+  wrap.id = 'modal-sale-return';
+  wrap.innerHTML = `
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <h3>🔄 পণ্য রিটার্ন (Sales Return)</h3>
+        <button type="button" class="modal-close-btn" id="btn-close-return-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-info-box" id="return-sale-info">—</div>
+        <div id="return-items-list" style="margin-top:0.9rem;display:flex;flex-direction:column;gap:0.6rem;"></div>
+        <div class="modal-info-box" id="return-summary-box" style="margin-top:0.9rem;line-height:1.7;">—</div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" id="btn-cancel-return">বন্ধ করুন</button>
+        <button type="button" class="btn-submit" id="btn-confirm-return">✅ রিটার্ন সম্পন্ন করুন</button>
+      </div>
+    </div>`;
+  document.body.appendChild(wrap);
+
+  const close = () => { wrap.classList.remove('show'); activeReturnSaleId = null; };
+  wrap.querySelector('#btn-close-return-modal').addEventListener('click', close);
+  wrap.querySelector('#btn-cancel-return').addEventListener('click', close);
+  wrap.querySelector('#return-items-list').addEventListener('input', updateReturnSummary);
+  wrap.querySelector('#btn-confirm-return').addEventListener('click', confirmSaleReturn);
+}
+
+function getSaleDiscountRatio(sale) {
+  const subtotal = Number(sale.subtotal) || (sale.items || []).reduce((a, it) => a + (Number(it.price) || 0) * (Number(it.qty) || 1), 0);
+  const discount = Number(sale.discount) || 0;
+  if (subtotal <= 0 || discount <= 0) return 0;
+  return Math.min(1, discount / subtotal);
+}
+
+function collectReturnSelection() {
+  const sale = state.sales.find(s => s.id === activeReturnSaleId);
+  if (!sale) return null;
+  const ratio = getSaleDiscountRatio(sale);
+  const lines = [];
+  let amount = 0, cost = 0, qtyTotal = 0;
+  document.querySelectorAll('#return-items-list input[data-ret-idx]').forEach(inp => {
+    const idx = Number(inp.dataset.retIdx);
+    const it = sale.items[idx];
+    if (!it) return;
+    const maxQ = Math.max(0, (Number(it.qty) || 1) - (Number(it.returnedQty) || 0));
+    let q = parseInt(normalizeDigits(inp.value), 10);
+    if (isNaN(q) || q < 0) q = 0;
+    if (q > maxQ) q = maxQ;
+    if (q > 0) {
+      const lineAmt = Math.round((Number(it.price) || 0) * (1 - ratio) * q * 100) / 100;
+      const lineCost = getItemCost(it) * q;
+      lines.push({ idx, id: it.id, name: it.name, qty: q, amount: lineAmt, cost: lineCost });
+      amount += lineAmt; cost += lineCost; qtyTotal += q;
+    }
+  });
+  const outstandingDue = Math.max(0, getSaleDue(sale) - (Number(sale.dueAdjusted) || 0));
+  const dueCut = Math.min(amount, outstandingDue);
+  const cashRefund = Math.max(0, Math.round((amount - dueCut) * 100) / 100);
+  return { sale, lines, amount, cost, qtyTotal, dueCut, cashRefund, profitCut: amount - cost };
+}
+
+function updateReturnSummary() {
+  const sel = collectReturnSelection();
+  const box = document.getElementById('return-summary-box');
+  if (!sel || !box) return;
+  if (sel.qtyTotal === 0) {
+    box.innerHTML = 'রিটার্ন পণ্যের পরিমাণ লিখুন।';
+    return;
+  }
+  box.innerHTML = `
+    মোট রিটার্ন পণ্য: <b>${sel.qtyTotal} টি</b><br>
+    বিক্রয় থেকে বাদ যাবে: <b style="color:#fb923c;">${formatTk(sel.amount)}</b><br>
+    লাভ থেকে বাদ যাবে: <b style="color:#fb7185;">${formatTk(sel.profitCut)}</b><br>
+    ${sel.dueCut > 0 ? `কাস্টমারের বাকি কমবে: <b>${formatTk(sel.dueCut)}</b><br>` : ''}
+    কাস্টমারকে নগদ ফেরত দিন: <b style="color:#34d399;">${formatTk(sel.cashRefund)}</b>`;
+}
+
+window.openReturnModal = function(saleId) {
+  const sale = state.sales.find(s => s.id === saleId);
+  if (!sale) return;
+  if (sale.status === 'cancelled') { uiAlert('বাতিলকৃত মেমো থেকে রিটার্ন নেওয়া যাবে না।'); return; }
+  ensureReturnModal();
+  activeReturnSaleId = saleId;
+  const ratio = getSaleDiscountRatio(sale);
+  document.getElementById('return-sale-info').innerHTML =
+    `মেমো: <b>${escapeHtml(sale.invoiceNo || sale.id)}</b> | কাস্টমার: <b>${escapeHtml(getSaleCustomerName(sale, 'খুচরা ক্রেতা'))}</b> | মোট: <b>${formatTk(sale.grandTotal)}</b>` +
+    (ratio > 0 ? `<br><small>ডিসকাউন্ট আনুপাতিক হারে রিটার্ন মূল্য থেকে বাদ দেওয়া হবে।</small>` : '');
+  const list = document.getElementById('return-items-list');
+  list.innerHTML = (sale.items || []).map((it, idx) => {
+    const sold = Number(it.qty) || 1;
+    const already = Number(it.returnedQty) || 0;
+    const maxQ = Math.max(0, sold - already);
+    const unitNet = (Number(it.price) || 0) * (1 - ratio);
+    return `
+      <div class="form-group" style="display:grid;grid-template-columns:1fr 110px;gap:0.6rem;align-items:center;${maxQ === 0 ? 'opacity:0.5;' : ''}">
+        <div>
+          <strong>${escapeHtml(it.name)}</strong>
+          <br><small style="color:var(--text-dim);">বিক্রি: ${sold} | আগে রিটার্ন: ${already} | একক মূল্য: ${formatTk(unitNet)}</small>
+          ${it.serial ? `<br><small style="color:#38bdf8;">🏷️ ${escapeHtml(it.serial)}</small>` : ''}
+        </div>
+        <input type="text" inputmode="numeric" data-numeric="int" data-ret-idx="${idx}" value="${maxQ === 1 && sale.items.length === 1 ? 1 : 0}" ${maxQ === 0 ? 'disabled' : ''} placeholder="০ - ${maxQ}" aria-label="রিটার্ন পরিমাণ">
+      </div>`;
+  }).join('');
+  updateReturnSummary();
+  document.getElementById('modal-sale-return').classList.add('show');
+  const first = list.querySelector('input:not([disabled])');
+  if (first) setTimeout(() => { first.focus(); first.select(); }, 60);
 };
+
+async function confirmSaleReturn() {
+  const sel = collectReturnSelection();
+  if (!sel) return;
+  if (sel.qtyTotal === 0) { await uiAlert('অনুগ্রহ করে কমপক্ষে ১টি পণ্যের রিটার্ন পরিমাণ লিখুন!'); return; }
+
+  const ok = await uiConfirm(`মোট ${sel.qtyTotal} টি পণ্য রিটার্ন নেওয়া হবে।\n\n• বিক্রয় থেকে বাদ: ${formatTk(sel.amount)}\n• লাভ থেকে বাদ: ${formatTk(sel.profitCut)}\n${sel.dueCut > 0 ? `• বাকি কমবে: ${formatTk(sel.dueCut)}\n` : ''}• নগদ ফেরত: ${formatTk(sel.cashRefund)}\n\nনিশ্চিত করবেন?`, { title: 'রিটার্ন নিশ্চিতকরণ', okText: '✅ হ্যাঁ, রিটার্ন নিন' });
+  if (!ok) return;
+
+  const { sale } = sel;
+  sel.lines.forEach(l => {
+    const it = sale.items[l.idx];
+    it.returnedQty = (Number(it.returnedQty) || 0) + l.qty;
+    const prod = state.products.find(p => p.id === it.id);
+    if (prod) prod.stock = (Number(prod.stock) || 0) + l.qty;
+  });
+
+  sale.returnedAmount = Math.round(((Number(sale.returnedAmount) || 0) + sel.amount) * 100) / 100;
+  sale.returnedCost = Math.round(((Number(sale.returnedCost) || 0) + sel.cost) * 100) / 100;
+  sale.refundedCash = Math.round(((Number(sale.refundedCash) || 0) + sel.cashRefund) * 100) / 100;
+  sale.dueAdjusted = Math.round(((Number(sale.dueAdjusted) || 0) + sel.dueCut) * 100) / 100;
+  if (!Array.isArray(sale.returns)) sale.returns = [];
+  sale.returns.push({
+    at: new Date().toISOString(),
+    items: sel.lines.map(l => ({ id: l.id, name: l.name, qty: l.qty, amount: l.amount, cost: l.cost })),
+    amount: sel.amount, cost: sel.cost, dueCut: sel.dueCut, cashRefund: sel.cashRefund
+  });
+
+  if (sel.dueCut > 0 && sale.customer && sale.customer.id) {
+    const cust = state.customers.find(c => c.id === sale.customer.id);
+    if (cust) cust.due = Math.max(0, (Number(cust.due) || 0) - sel.dueCut);
+  }
+
+  // Everything returned → the memo is effectively cancelled
+  const allReturned = (sale.items || []).every(it => (Number(it.returnedQty) || 0) >= (Number(it.qty) || 1));
+  if (allReturned) {
+    sale.status = 'cancelled';
+    sale.cancelledAt = new Date().toISOString();
+  }
+
+  persist('sales');
+  persist('products');
+  persist('customers');
+
+  document.getElementById('modal-sale-return').classList.remove('show');
+  activeReturnSaleId = null;
+  rerenderAfterSaleChange();
+
+  uiAlert(`✅ রিটার্ন সম্পন্ন হয়েছে!\n\n${sel.qtyTotal} টি পণ্য স্টকে ফেরত যুক্ত হয়েছে।\nলাভ থেকে ${formatTk(sel.profitCut)} বাদ দেওয়া হয়েছে।\nকাস্টমারকে নগদ ফেরত: ${formatTk(sel.cashRefund)}`, { title: 'সম্পন্ন' });
+}
 
 // ================= 8. SETTINGS =================
 function setupSettings() {
@@ -2937,13 +3164,13 @@ function setupSettings() {
     const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(backupObj, null, 2));
     const a = document.createElement('a');
     a.href = dataStr;
-    a.download = `metro_telecom_backup_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `metro_telecom_backup_${localDateStr()}.json`;
     a.click();
   });
 
   // Factory Reset / Clear all data to start fresh
-  dom.btnResetDemoData.addEventListener('click', () => {
-    if (confirm('আপনি কি নিশ্চিত যে সকল প্রোডাক্ট, বিক্রয় ও কাস্টমার ডাটা মুছে সম্পূর্ণ নতুন ও ফ্রেশ স্টোর হিসেবে শুরু করতে চান?')) {
+  dom.btnResetDemoData.addEventListener('click', async () => {
+    if (await uiConfirm('আপনি কি নিশ্চিত যে সকল প্রোডাক্ট, বিক্রয় ও কাস্টমার ডাটা মুছে সম্পূর্ণ নতুন ও ফ্রেশ স্টোর হিসেবে শুরু করতে চান?')) {
       localStorage.clear();
       localStorage.setItem('metro_tel_cleaned_v1', 'true');
       loadAllData();
@@ -3124,6 +3351,7 @@ function broadcastAndPushCloudSync(key) {
       customers: state.customers,
       expenses: state.expenses,
       sales: state.sales,
+      duePayments: state.duePayments || [],
       settings: state.settings
     }
   };
@@ -3153,6 +3381,25 @@ function broadcastAndPushCloudSync(key) {
   }
 }
 
+// A cancelled / returned memo must never be "un-cancelled" by an older copy arriving from
+// another device — otherwise the profit of a returned product comes back.
+function mergeSalesKeepingReturns(localSales, remoteSales) {
+  const localMap = new Map((localSales || []).map(s => [s.id, s]));
+  const merged = remoteSales.map(r => {
+    const l = localMap.get(r.id);
+    if (!l) return r;
+    localMap.delete(r.id);
+    if (l.status === 'cancelled' && r.status !== 'cancelled') return l;
+    if (r.status === 'cancelled' && l.status !== 'cancelled') return r;
+    if ((Number(l.returnedAmount) || 0) > (Number(r.returnedAmount) || 0)) return l;
+    return r;
+  });
+  // Keep local memos the other device hasn't seen yet
+  localMap.forEach(l => merged.push(l));
+  merged.sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+  return merged;
+}
+
 function handleIncomingDataSync(payload, source) {
   if (!payload || !payload.data || isRemoteSyncInProgress) return;
   isRemoteSyncInProgress = true;
@@ -3170,7 +3417,10 @@ function handleIncomingDataSync(payload, source) {
       state.expenses = payload.data.expenses;
     }
     if (payload.data.sales && Array.isArray(payload.data.sales)) {
-      state.sales = payload.data.sales;
+      state.sales = mergeSalesKeepingReturns(state.sales, payload.data.sales);
+    }
+    if (payload.data.duePayments && Array.isArray(payload.data.duePayments)) {
+      state.duePayments = payload.data.duePayments;
     }
     if (payload.data.settings) {
       state.settings = { ...state.settings, ...payload.data.settings };
@@ -3186,6 +3436,7 @@ function handleIncomingDataSync(payload, source) {
     renderInventoryMaster();
     renderCustomerMaster();
     renderExpenseMaster();
+    renderSalesHistory();
 
     showSyncToast(`⚡ ${source} থেকে ডাটা রিয়েল-টাইমে সিঙ্ক হয়েছে!`);
   } catch (err) {
@@ -3218,7 +3469,7 @@ function showSyncToast(message) {
 }
 
 // ================= 9. AUTO UPDATER & PC DESKTOP NOTIFICATIONS =================
-const CURRENT_VERSION = '1.0.5';
+const CURRENT_VERSION = '1.0.6';
 const GITHUB_REPO = 'shahin0964/Metro-Telecom';
 let downloadedUpdatePath = null;
 let latestReleaseData = null;
@@ -3686,6 +3937,131 @@ function setupModals() {
   // Invoice modal
   dom.btnCloseInvoiceModal.addEventListener('click', () => dom.modalInvoiceDialog.classList.remove('show'));
 }
+
+// ================= NON-BLOCKING APP DIALOGS =================
+// Native window.alert()/confirm() in Electron on Windows steal keyboard focus from the
+// renderer: after the dialog closes, text fields can be clicked but nothing can be typed.
+// These in-page dialogs replace them everywhere (PC, Web & mobile browser).
+const appDialogQueue = [];
+let appDialogOpen = false;
+
+function ensureAppDialog() {
+  let el = document.getElementById('modal-app-dialog');
+  if (el) return el;
+  el = document.createElement('div');
+  el.className = 'modal-backdrop app-dialog-backdrop';
+  el.id = 'modal-app-dialog';
+  el.innerHTML = `
+    <div class="modal-card app-dialog-card" role="dialog" aria-modal="true">
+      <div class="modal-header"><h3 id="app-dialog-title">Metro Telecom</h3></div>
+      <div class="modal-body"><div id="app-dialog-msg" class="app-dialog-msg"></div></div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" id="app-dialog-cancel">না</button>
+        <button type="button" class="btn-submit" id="app-dialog-ok">ঠিক আছে</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  return el;
+}
+
+function runNextAppDialog() {
+  if (appDialogOpen || appDialogQueue.length === 0) return;
+  appDialogOpen = true;
+  const job = appDialogQueue.shift();
+  const el = ensureAppDialog();
+  const okBtn = el.querySelector('#app-dialog-ok');
+  const cancelBtn = el.querySelector('#app-dialog-cancel');
+  const prevFocus = document.activeElement;
+
+  el.querySelector('#app-dialog-title').textContent = job.opts.title || (job.type === 'confirm' ? 'নিশ্চিত করুন' : 'Metro Telecom');
+  el.querySelector('#app-dialog-msg').textContent = String(job.message === undefined ? '' : job.message);
+  okBtn.textContent = job.opts.okText || (job.type === 'confirm' ? '✅ হ্যাঁ' : 'ঠিক আছে');
+  okBtn.style.background = job.opts.danger ? '#ef4444' : '';
+  cancelBtn.textContent = job.opts.cancelText || 'না, বাতিল';
+  cancelBtn.style.display = job.type === 'confirm' ? '' : 'none';
+
+  const finish = (result) => {
+    okBtn.onclick = null; cancelBtn.onclick = null;
+    document.removeEventListener('keydown', onKey, true);
+    el.classList.remove('show');
+    appDialogOpen = false;
+    // Give focus back to whatever the user was typing in
+    if (prevFocus && typeof prevFocus.focus === 'function' && document.body.contains(prevFocus) && prevFocus !== document.body) {
+      try { prevFocus.focus(); } catch (e) {}
+    }
+    if (window.electronAPI && typeof window.electronAPI.refocusWebContents === 'function') {
+      window.electronAPI.refocusWebContents();
+    }
+    job.resolve(result);
+    setTimeout(runNextAppDialog, 0);
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); finish(true); }
+  };
+  okBtn.onclick = () => finish(true);
+  cancelBtn.onclick = () => finish(false);
+  document.addEventListener('keydown', onKey, true);
+
+  el.classList.add('show');
+  setTimeout(() => okBtn.focus(), 30);
+}
+
+function uiAlert(message, opts) {
+  return new Promise(resolve => {
+    appDialogQueue.push({ type: 'alert', message, opts: opts || {}, resolve });
+    runNextAppDialog();
+  });
+}
+
+function uiConfirm(message, opts) {
+  return new Promise(resolve => {
+    appDialogQueue.push({ type: 'confirm', message, opts: opts || {}, resolve });
+    runNextAppDialog();
+  });
+}
+
+// Route every legacy alert() call through the non-blocking dialog
+window.alert = function(message) { uiAlert(message); };
+
+// ================= NUMBER FIELDS: accept Bangla digits & never block typing =================
+function sanitizeNumericValue(raw, mode) {
+  let v = normalizeDigits(raw).replace(/[,\s৳]/g, '');
+  if (mode === 'int') return v.replace(/[^0-9]/g, '');
+  v = v.replace(/[^0-9.]/g, '');
+  const firstDot = v.indexOf('.');
+  if (firstDot !== -1) v = v.slice(0, firstDot + 1) + v.slice(firstDot + 1).replace(/\./g, '');
+  return v;
+}
+
+document.addEventListener('input', (e) => {
+  const el = e.target;
+  if (!el || el.tagName !== 'INPUT' || e.isComposing) return;
+  if (el.hasAttribute('data-numeric')) {
+    const clean = sanitizeNumericValue(el.value, el.getAttribute('data-numeric'));
+    if (clean !== el.value) {
+      const pos = el.selectionStart;
+      const diff = el.value.length - clean.length;
+      el.value = clean;
+      try { if (pos !== null) el.setSelectionRange(Math.max(0, pos - diff), Math.max(0, pos - diff)); } catch (err) {}
+    }
+  } else if (el.type === 'tel' || el.type === 'search' || el.type === 'text') {
+    // Convert Bangla digits in phone / IMEI / search boxes so lookups match
+    if (/[০-৯]/.test(el.value) && (el.type === 'tel' || el.hasAttribute('data-digits'))) {
+      const pos = el.selectionStart;
+      el.value = normalizeDigits(el.value);
+      try { if (pos !== null) el.setSelectionRange(pos, pos); } catch (err) {}
+    }
+  }
+}, true);
+
+// Select existing "0" on focus so the user can type straight over it
+document.addEventListener('focusin', (e) => {
+  const el = e.target;
+  if (el && el.tagName === 'INPUT' && el.hasAttribute('data-numeric') && (el.value === '0' || el.value === '0.00')) {
+    setTimeout(() => { try { el.select(); } catch (err) {} }, 0);
+  }
+});
 
 // Polyfill window.print for Electron so any print call routes to native OS print dialog
 if (window.electronAPI && typeof window.electronAPI.printPage === 'function') {

@@ -23,6 +23,7 @@ class _ReportsTabState extends State<ReportsTab> {
     final dayStr = '$monthStr-${now.day.toString().padLeft(2, '0')}';
 
     final filteredSales = provider.sales.where((s) {
+      if (s.isCancelled) return false;
       if (_selectedFilter == 'year') return s.timestamp.startsWith(yearStr);
       if (_selectedFilter == 'month') return s.timestamp.startsWith(monthStr);
       if (_selectedFilter == 'today') return s.timestamp.startsWith(dayStr);
@@ -36,12 +37,10 @@ class _ReportsTabState extends State<ReportsTab> {
       return true;
     }).toList();
 
-    double totalTurnover = filteredSales.fold(0.0, (sum, s) => sum + s.grandTotal);
+    double totalTurnover = filteredSales.fold(0.0, (sum, s) => sum + s.netRevenue);
     double totalCogs = 0.0;
     for (var s in filteredSales) {
-      for (var it in s.items) {
-        totalCogs += (it.cost * it.qty);
-      }
+      totalCogs += s.netCost;
     }
     double totalExpenses = filteredExpenses.fold(0.0, (sum, e) => sum + e.amount);
     double grossProfit = totalTurnover - totalCogs;
